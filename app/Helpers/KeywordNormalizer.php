@@ -130,7 +130,10 @@ class KeywordNormalizer
             return 'tambah '.$noun.mb_substr(trim($input), mb_strlen($m[0]));
         }
 
-        // No match found, return original
+        // 4) Ejaan "cash back" / "cash-back" → "cashback" agar cocok dengan daftar kata
+        //    kunci pemasukan. Dulu "Cash back 85" dibalas "pesan tidak dikenali".
+        $input = (string) preg_replace('/\bcash[\s-]+back\b/iu', 'cashback', $input);
+
         return $input;
     }
 

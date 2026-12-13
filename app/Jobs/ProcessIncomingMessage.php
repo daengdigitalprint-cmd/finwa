@@ -3112,7 +3112,9 @@ class ProcessIncomingMessage implements ShouldQueue
 
         // 3) Nominal tanpa satuan & terlalu kecil: "bensin 50", "jajan 5"
         // Hanya bila angka satu-satunya & di AKHIR pesan ("bensin 50"), bukan "beli 2 kopi"
+        // Cashback kecil ("cashback 85") memang rupiah apa adanya → tidak ditanyakan.
         if ($looksLikeTransaction && ! \App\Services\WhatsApp\MessageSignals::hasMoneyAmount($textLower)
+            && ! preg_match('/\bcash[\s-]*back\b/u', $textLower)
             && preg_match_all('/\d+/u', $textLower) === 1
             && preg_match('/^(.*\p{L}.*?)\s+(\d{1,3})\s*$/u', trim($messageText), $tail)
             && ! preg_match('/\b(?:tgl|tanggal|jam|pukul|lantai|no|nomor|kamar|ke|x|kali|nomer|rt|rw|blok|tahun|umur|usia|lt|gang|gg)\s*\d+\s*$/u', $textLower)) {

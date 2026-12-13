@@ -338,6 +338,18 @@ class BatchTransactionHelper
             return (int) $matches[1];
         }
 
+        // Pattern 5: nominal kecil (< 1.000) hanya bila konteksnya jelas rupiah:
+        //   "Rp 85", "85 rupiah", atau cashback ("cashback 85" = Rp 85).
+        // Tanpa konteks, "makan 25" tetap bukan nominal.
+        if (preg_match('/\brp\.?\s*(\d{1,3})(?![\d.,])/i', $text, $matches)
+            || preg_match('/(?<![\d.,])(\d{1,3})\s*rupiah\b/i', $text, $matches)) {
+            return (int) $matches[1];
+        }
+        if (preg_match('/\bcashback\b/i', $text)
+            && preg_match('/(?<![\d.,])(\d{1,3})(?![\d.,])/', $text, $matches)) {
+            return (int) $matches[1];
+        }
+
         return null;
     }
 }
