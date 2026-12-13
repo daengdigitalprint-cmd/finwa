@@ -249,7 +249,7 @@ class RegistrationFlowService
         try {
             switch ($step) {
                 case 'awaiting_name':
-                    $cleanName = trim(preg_replace('/[[:^print:]]/', '', $text) ?? $text);
+                    $cleanName = RegHelper::extractName($text);
 
                     if (mb_strlen($cleanName) < 2) {
                         $this->sendTelegramReply('Nama terlalu pendek. Silakan kirim *nama lengkap* Anda:');
@@ -428,11 +428,8 @@ class RegistrationFlowService
 
             switch ($currentStep) {
                 case 'awaiting_name':
-                    // Clean message thoroughly from invisible/non-printable characters
-                    $cleaned = preg_replace('/[\x{200B}-\x{200D}\x{FEFF}]/u', '', $messageText);
-                    $cleanName = ($cleaned === null) ? $messageText : $cleaned;
-                    $cleanName = preg_replace('/[[:^print:]]/', '', $cleanName);
-                    $cleanName = trim($cleanName);
+                    // Buang karakter tak terlihat dan awalan kalimat ("nama lengkap saya ...").
+                    $cleanName = RegHelper::extractName($messageText);
 
                     if (mb_strlen($cleanName) < 3) {
                         $whatsappService->sendMessage(
@@ -600,11 +597,8 @@ class RegistrationFlowService
 
             switch ($currentStep) {
                 case 'awaiting_name':
-                    // Clean message thoroughly from invisible/non-printable characters
-                    $cleaned = preg_replace('/[\x{200B}-\x{200D}\x{FEFF}]/u', '', $messageText);
-                    $cleanName = ($cleaned === null) ? $messageText : $cleaned;
-                    $cleanName = preg_replace('/[[:^print:]]/', '', $cleanName);
-                    $cleanName = trim($cleanName);
+                    // Buang karakter tak terlihat dan awalan kalimat ("nama lengkap saya ...").
+                    $cleanName = RegHelper::extractName($messageText);
 
                     if (mb_strlen($cleanName) < 3) {
                         $whatsappService->sendMessage(

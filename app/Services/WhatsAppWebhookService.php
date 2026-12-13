@@ -1540,11 +1540,8 @@ class WhatsAppWebhookService
 
         switch ($step) {
             case 'awaiting_name':
-                // Clean the name thoroughly
-                $cleaned = preg_replace('/[\x{200B}-\x{200D}\x{FEFF}]/u', '', $message);
-                $message = ($cleaned === null) ? $message : $cleaned;
-                $message = preg_replace('/[[:^print:]]/', '', $message);
-                $message = trim($message);
+                // Buang karakter tak terlihat dan awalan kalimat ("nama lengkap saya ...").
+                $message = \App\Helpers\WhatsAppRegistrationHelper::extractName($message);
 
                 if (mb_strlen($message) < 3) {
                     return 'Maaf, nama terlalu pendek. Silakan kirim *nama lengkap* Anda (contoh: Budi Santoso):';

@@ -179,7 +179,7 @@ class WhatsAppRegistrationHelper
                 if (preg_match('/[a-zA-Z\p{L}]/u', $t) !== 1) {
                     continue;
                 }
-                $nameCandidate = $t;
+                $nameCandidate = self::extractName($t);
                 break;
             }
             if ($nameCandidate !== null) {
@@ -193,7 +193,7 @@ class WhatsAppRegistrationHelper
 
             if ($looksLikeName) {
                 $step = 'awaiting_email';
-                $data['name'] = $latest;
+                $data['name'] = self::extractName($latest);
             } elseif (self::isConfirmation($latest) || self::isConfirmation($prev)) {
                 $step = 'awaiting_name';
             }
@@ -216,6 +216,43 @@ class WhatsAppRegistrationHelper
         self::saveData($phoneNumber, $data);
 
         return ['step' => $step, 'data' => $data];
+    }
+
+    /**
+     * Ambil nama dari jawaban pengguna saat ditanya nama.
+     *
+     * Pengguna sering menjawab dengan kalimat ("Nama lengkap nanda Mell Fica",
+     * "nama saya Budi", "Perkenalkan, aku Sari"). Awalan seperti itu dibuang,
+     * begitu juga sapaan diri "nanda"/"ananda" yang langsung mengikuti awalan.
+     * Jawaban yang seluruhnya huruf kecil/kapital dirapikan jadi Title Case.
+     */
+    public static function extractName(string $text): string
+    {
+        $cleaned = preg_replace('/[\x{200B}-\x{200D}\x{FEFF}]/u', '', $text);
+        $name = $cleaned ?? $text;
+        $name = preg_replace('/[[:^print:]]/', '', $name) ?? $name;
+        $name = trim(preg_replace('/\s+/', ' ', $name) ?? $name);
+
+        $prefix = '/^(?:(?:perkenalkan|kenalkan|kenalin)\b[\s,.:]*)?'
+            .'(?:nama\s*(?:lengkap|panggilan)?\s*(?:saya|aku|ku|gue|gua)?\b|namaku\b|saya\b|aku\b)'
+            .'\s*(?:(?:adalah|yaitu|ialah)\b)?[\s:=,.\-]*/iu';
+
+        $stripped = preg_replace($prefix, '', $name, 1, $count);
+        if ($count > 0 && is_string($stripped)) {
+            // "nanda"/"ananda" sesudah awalan = sapaan untuk diri sendiri, bukan nama.
+            $stripped = preg_replace('/^(?:ananda|nanda)\s+(?=\S)/iu', '', $stripped) ?? $stripped;
+            $stripped = trim($stripped);
+
+            if ($stripped !== '') {
+                $name = $stripped;
+            }
+        }
+
+        if ($name === mb_strtolower($name) || $name === mb_strtoupper($name)) {
+            $name = mb_convert_case(mb_strtolower($name), MB_CASE_TITLE, 'UTF-8');
+        }
+
+        return $name;
     }
 
     /**
