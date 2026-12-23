@@ -333,20 +333,32 @@ class WhatsAppNotificationService
     /**
      * Perpanjangan = tenant sudah pernah punya paket berbayar sebelum langganan ini:
      *  - pengajuan dari tombol "Perpanjang" (request_type = extend), atau
+     *  - saat mengajukan, tenant sedang memakai paket berbayar
+     *    (metadata current_subscription_id menunjuk langganan berbayar), atau
      *  - ada langganan berbayar lain milik tenant yang sudah berakhir (expired).
      * Trial/free yang naik ke paket berbayar untuk pertama kali bukan perpanjangan.
+     *
+     * Status 'cancelled' saja tidak dipakai sebagai tanda: paket lama yang digantikan
+     * paket baru dan pengajuan yang ditolak sama-sama berstatus cancelled.
      */
     public function isRenewal(\App\Models\Subscription $subscription): bool
     {
-        if (($subscription->metadata['request_type'] ?? null) === 'extend') {
+        $metadata = $subscription->metadata ?? [];
+
+        if (($metadata['request_type'] ?? null) === 'extend') {
             return true;
         }
 
-        return \App\Models\Subscription::where('tenant_id', $subscription->tenant_id)
+        $otherPaid = \App\Models\Subscription::where('tenant_id', $subscription->tenant_id)
             ->where('id', '!=', $subscription->id)
-            ->whereNotIn('plan', ['free', 'trial'])
-            ->where('status', 'expired')
-            ->exists();
+            ->whereNotIn('plan', ['free', 'trial']);
+
+        $currentId = $metadata['current_subscription_id'] ?? null;
+        if ($currentId && (clone $otherPaid)->where('id', $currentId)->exists()) {
+            return true;
+        }
+
+        return $otherPaid->where('status', 'expired')->exists();
     }
 
     /**

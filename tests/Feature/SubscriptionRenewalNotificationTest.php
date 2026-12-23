@@ -48,6 +48,23 @@ it('langganan berbayar yang sudah berakhir lalu bayar lagi = perpanjangan', func
     expect(app(WhatsAppNotificationService::class)->isRenewal($new))->toBeTrue();
 });
 
+// Kasus produksi: paket lama tidak pernah berstatus expired — ia langsung 'cancelled'
+// saat paket baru diaktifkan, dan pengajuannya tercatat request_type 'new'.
+it('mengajukan saat masih memakai paket berbayar = perpanjangan, meski paket lama kini cancelled', function () {
+    $tenant = renewalTenant();
+    $old = renewalSub($tenant, ['status' => 'cancelled', 'starts_at' => Carbon::parse('2026-10-31'), 'ends_at' => Carbon::parse('2026-12-01')]);
+    $new = renewalSub($tenant, ['metadata' => ['request_type' => 'new', 'current_subscription_id' => $old->id]]);
+
+    expect(app(WhatsAppNotificationService::class)->isRenewal($new))->toBeTrue();
+});
+
+it('current_subscription_id milik tenant lain tidak dihitung', function () {
+    $foreign = renewalSub(renewalTenant('lain'));
+    $new = renewalSub(renewalTenant(), ['metadata' => ['request_type' => 'new', 'current_subscription_id' => $foreign->id]]);
+
+    expect(app(WhatsAppNotificationService::class)->isRenewal($new))->toBeFalse();
+});
+
 it('pengajuan dari tombol Perpanjang = perpanjangan', function () {
     $tenant = renewalTenant();
     $new = renewalSub($tenant, ['metadata' => ['request_type' => 'extend']]);
