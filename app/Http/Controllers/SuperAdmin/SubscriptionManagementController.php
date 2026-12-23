@@ -118,11 +118,22 @@ class SubscriptionManagementController extends Controller
         $oldStatus = $subscription->status;
         $newStatus = $validated['status'];
 
-        DB::transaction(function () use ($subscription, $validated, $newStatus) {
+        $startsAt = ! empty($validated['starts_at']) ? Carbon::parse($validated['starts_at']) : $subscription->starts_at;
+        $endsAt = ! empty($validated['ends_at']) ? Carbon::parse($validated['ends_at']) : $subscription->ends_at;
+
+        // Konfirmasi pembayaran: masa aktif dihitung sejak dikonfirmasi, bukan sejak diajukan
+        if ($oldStatus === 'pending' && $newStatus === 'active') {
+            $period = $this->periodFromConfirmation($subscription, $validated['starts_at'] ?? null, $validated['ends_at'] ?? null);
+            if ($period) {
+                [$startsAt, $endsAt] = $period;
+            }
+        }
+
+        DB::transaction(function () use ($subscription, $newStatus, $startsAt, $endsAt) {
             $subscription->update([
                 'status' => $newStatus,
-                'starts_at' => $validated['starts_at'] ? Carbon::parse($validated['starts_at']) : $subscription->starts_at,
-                'ends_at' => $validated['ends_at'] ? Carbon::parse($validated['ends_at']) : $subscription->ends_at,
+                'starts_at' => $startsAt,
+                'ends_at' => $endsAt,
             ]);
 
             // Update tenant is_active based on subscription status
@@ -165,6 +176,46 @@ class SubscriptionManagementController extends Controller
 
         return redirect()->route('superadmin.subscriptions.index')
             ->with('success', 'Subscription berhasil diperbarui');
+    }
+
+    /**
+     * Masa aktif saat pembayaran dikonfirmasi: mulai sekarang, selama duration_months.
+     *
+     * Pengajuan menyimpan tanggal mulai = saat diajukan. Bila admin baru mengonfirmasi
+     * beberapa hari kemudian dan tanggal itu dipakai apa adanya, jeda konfirmasi
+     * memotong masa aktif pelanggan.
+     *
+     * Mengembalikan null (tanggal tidak dihitung ulang) bila:
+     *  - admin mengubah tanggal di form — pilihan admin yang dipakai;
+     *  - tanggal mulai masih di depan (perpanjangan yang disambung setelah paket
+     *    berjalan habis);
+     *  - paket tanpa durasi (free/trial).
+     *
+     * @return array{0: Carbon, 1: Carbon}|null
+     */
+    protected function periodFromConfirmation(Subscription $subscription, ?string $submittedStart, ?string $submittedEnd): ?array
+    {
+        if (in_array($subscription->plan, ['free', 'trial'], true)
+            || (int) $subscription->duration_months < 1
+            || ! $subscription->starts_at) {
+            return null;
+        }
+
+        // Form edit selalu mengirim tanggal tersimpan; sama dengan yang tersimpan = tidak diubah admin
+        $unchanged = fn (?string $submitted, ?Carbon $stored): bool => empty($submitted)
+            || ($stored !== null && Carbon::parse($submitted)->isSameDay($stored));
+
+        if (! $unchanged($submittedStart, $subscription->starts_at) || ! $unchanged($submittedEnd, $subscription->ends_at)) {
+            return null;
+        }
+
+        if ($subscription->starts_at->isFuture()) {
+            return null;
+        }
+
+        $startsAt = Carbon::now();
+
+        return [$startsAt, $startsAt->copy()->addMonths($subscription->duration_months)];
     }
 
     /**
