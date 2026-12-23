@@ -158,7 +158,9 @@ class SubscriptionManagementController extends Controller
         });
 
         if ($oldStatus !== 'active' && $newStatus === 'active') {
-            $this->sendActivationNotification($subscription->fresh());
+            // Baris langganan berbayar yang sudah expired lalu diaktifkan lagi = perpanjangan
+            $reactivated = $oldStatus === 'expired' && ! in_array($subscription->plan, ['free', 'trial'], true);
+            $this->sendActivationNotification($subscription->fresh(), $reactivated);
         }
 
         return redirect()->route('superadmin.subscriptions.index')
@@ -277,7 +279,9 @@ class SubscriptionManagementController extends Controller
         });
 
         if ($oldStatus !== 'active' && $newStatus === 'active') {
-            $this->sendActivationNotification($subscription->fresh());
+            // Baris langganan berbayar yang sudah expired lalu diaktifkan lagi = perpanjangan
+            $reactivated = $oldStatus === 'expired' && ! in_array($previousPlan, ['free', 'trial'], true);
+            $this->sendActivationNotification($subscription->fresh(), $reactivated);
         }
 
         return redirect()->route('superadmin.subscriptions.index')
@@ -330,8 +334,11 @@ class SubscriptionManagementController extends Controller
     /**
      * Send activation notification via WhatsApp (non-blocking)
      */
-    protected function sendActivationNotification(?Subscription $subscription): void
+    protected function sendActivationNotification(?Subscription $subscription, bool $reactivated = false): void
     {
+        // true = pasti perpanjangan; null = biarkan service memeriksa riwayat langganan tenant
+        $isRenewal = $reactivated ?: null;
+
         if (! $subscription) {
             return;
         }
@@ -356,10 +363,10 @@ class SubscriptionManagementController extends Controller
                 return;
             }
 
-            register_shutdown_function(function () use ($user, $tenant, $subscription) {
+            register_shutdown_function(function () use ($user, $tenant, $subscription, $isRenewal) {
                 try {
                     $notificationService = app(WhatsAppNotificationService::class);
-                    $notificationService->sendActivationNotification($user, $tenant, $subscription);
+                    $notificationService->sendActivationNotification($user, $tenant, $subscription, $isRenewal);
                 } catch (\Exception $e) {
                     Log::error('Failed to send activation notification', [
                         'user_id' => $user->id,

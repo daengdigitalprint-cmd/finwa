@@ -305,9 +305,14 @@ class WhatsAppNotificationService
     }
 
     /**
-     * Send activation notification
+     * Send activation notification.
+     *
+     * Pelanggan yang memperpanjang mendapat pesan perpanjangan, bukan pesan
+     * "akun diaktifkan" + panduan mulai yang ditujukan untuk pelanggan baru.
+     *
+     * @param  bool|null  $isRenewal  null = dideteksi dari riwayat langganan tenant
      */
-    public function sendActivationNotification(User $user, Tenant $tenant, \App\Models\Subscription $subscription): bool
+    public function sendActivationNotification(User $user, Tenant $tenant, \App\Models\Subscription $subscription, ?bool $isRenewal = null): bool
     {
         if (! $user->whatsapp_number) {
             Log::warning('User has no WhatsApp number, skipping activation notification', [
@@ -318,10 +323,46 @@ class WhatsAppNotificationService
             return false;
         }
 
-        // Build message
-        $message = "✅ *Akun Anda Telah Diaktifkan!*\n\n";
-        $message .= 'Halo '.$user->name.",\n\n";
-        $message .= "Selamat! Pembayaran Anda telah dikonfirmasi. 🎉\n\n";
+        $isRenewal ??= $this->isRenewal($subscription);
+
+        $message = $this->buildActivationMessage($user, $subscription, $isRenewal);
+
+        return $this->sendNotification($user->whatsapp_number, $message, $user->id);
+    }
+
+    /**
+     * Perpanjangan = tenant sudah pernah punya paket berbayar sebelum langganan ini:
+     *  - pengajuan dari tombol "Perpanjang" (request_type = extend), atau
+     *  - ada langganan berbayar lain milik tenant yang sudah berakhir (expired).
+     * Trial/free yang naik ke paket berbayar untuk pertama kali bukan perpanjangan.
+     */
+    public function isRenewal(\App\Models\Subscription $subscription): bool
+    {
+        if (($subscription->metadata['request_type'] ?? null) === 'extend') {
+            return true;
+        }
+
+        return \App\Models\Subscription::where('tenant_id', $subscription->tenant_id)
+            ->where('id', '!=', $subscription->id)
+            ->whereNotIn('plan', ['free', 'trial'])
+            ->where('status', 'expired')
+            ->exists();
+    }
+
+    /**
+     * Build activation / renewal message
+     */
+    public function buildActivationMessage(User $user, \App\Models\Subscription $subscription, bool $isRenewal = false): string
+    {
+        if ($isRenewal) {
+            $message = "✅ *Langganan Berhasil Diperpanjang!*\n\n";
+            $message .= 'Halo '.$user->name.",\n\n";
+            $message .= "Pembayaran perpanjangan Anda sudah kami terima. Terima kasih sudah melanjutkan langganan FinWa. 🙏\n\n";
+        } else {
+            $message = "✅ *Akun Anda Telah Diaktifkan!*\n\n";
+            $message .= 'Halo '.$user->name.",\n\n";
+            $message .= "Selamat! Pembayaran Anda telah dikonfirmasi. 🎉\n\n";
+        }
 
         // Duration label with discount info
         $durationLabel = $subscription->duration_months.' bulan';
@@ -338,14 +379,27 @@ class WhatsAppNotificationService
                 break;
         }
 
-        $message .= "*📋 Informasi Langganan:*\n";
+        $message .= $isRenewal ? "*📋 Rincian Perpanjangan:*\n" : "*📋 Informasi Langganan:*\n";
         $message .= '• Paket: '.ucfirst($subscription->plan)." ✨\n";
         $message .= '• Durasi: '.$durationLabel.$discountLabel."\n";
         $message .= '• Total: Rp '.number_format($subscription->price, 0, ',', '.')."\n";
         $message .= "• Status: Aktif ✅\n";
-        $message .= '• Berlaku hingga: '.$subscription->ends_at->format('d M Y')."\n\n";
+        if ($subscription->ends_at) {
+            $message .= '• Berlaku hingga: '.$subscription->ends_at->translatedFormat('d F Y')."\n";
+        }
+        $message .= "\n";
 
         $message .= "━━━━━━━━━━━━━━━━━\n\n";
+
+        if ($isRenewal) {
+            $message .= "Semua catatan keuangan Anda tetap tersimpan. Silakan lanjut mencatat seperti biasa lewat chat ini. 📝\n\n";
+            $message .= '🔗 Dashboard: '.config('app.url')."/dashboard\n";
+            $message .= "Butuh bantuan? Hubungi admin: https://wa.link/vcz1jx\n\n";
+            $message .= 'Terima kasih telah setia bersama FinWa! 🌟';
+
+            return $message;
+        }
+
         $message .= "🚀 *Mulai Sekarang!*\n\n";
         $message .= "Catat keuangan Anda dengan mudah:\n";
         $message .= "• Ketik: _\"makan siang 25rb\"_\n";
@@ -360,6 +414,6 @@ class WhatsAppNotificationService
         $message .= '🔗 Dashboard: '.config('app.url')."/dashboard\n\n";
         $message .= 'Terima kasih telah berlangganan FinWa! 🌟';
 
-        return $this->sendNotification($user->whatsapp_number, $message, $user->id);
+        return $message;
     }
 }
