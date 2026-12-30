@@ -48,10 +48,44 @@ final class AmountParser
     public static function fixMisplacedThousands(string $text): string
     {
         return (string) preg_replace_callback(
-            '/(?<!\d)(?<!\d[.,])[1-9]\d{3,}(?:[.,]\d{3})+(?!\d)(?![.,]\d)/',
+            self::MISPLACED_THOUSANDS,
             fn ($m) => str_replace(['.', ','], '', $m[0]),
             $text
         );
+    }
+
+    private const MISPLACED_THOUSANDS = '/(?<!\d)(?<!\d[.,])[1-9]\d{3,}(?:[.,]\d{3})+(?!\d)(?![.,]\d)/';
+
+    /**
+     * Pesan satu baris dengan TEPAT SATU nominal berpemisah salah tempat — bahan
+     * pertanyaan "maksudnya Rp 3.000.000?" sebelum dicatat.
+     *
+     *   "Bop Dian 3000.000" → raw "3000.000", amount 3000000,
+     *                          base "Bop Dian", fixed "Bop Dian 3000000"
+     *
+     * @return array{raw: string, amount: int, base: string, fixed: string}|null
+     */
+    public static function misplacedThousands(string $text): ?array
+    {
+        $text = trim($text);
+        if ($text === '' || preg_match('/\R/u', $text)
+            || preg_match_all(self::MISPLACED_THOUSANDS, $text, $m, PREG_OFFSET_CAPTURE) !== 1) {
+            return null;
+        }
+
+        [$raw, $offset] = $m[0][0];
+        $amount = (int) str_replace(['.', ','], '', $raw);
+        $before = substr($text, 0, $offset);
+        $after = substr($text, $offset + strlen($raw));
+        $squeeze = fn (string $s) => trim((string) preg_replace('/\s+/u', ' ', $s));
+
+        return [
+            'raw' => $raw,
+            'amount' => $amount,
+            // Tanpa nominal & tanpa "Rp" yang menempel di depannya
+            'base' => $squeeze(preg_replace('/\brp\.?\s*$/iu', '', $before).' '.$after),
+            'fixed' => $squeeze($before.$amount.$after),
+        ];
     }
 
     /** Nominal tunggal dari kalimat transaksi. */

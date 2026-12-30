@@ -2295,6 +2295,29 @@ class ProcessIncomingMessage implements ShouldQueue
 
                 // Handle special intents directly from FinWa-AI
                 if ($finwaIntent === 'sapa') {
+                    // AI kadang menebak "sapa" untuk catatan singkat bernominal
+                    // ("Bop dian 3jt") → dulu dibalas salam dan transaksinya hilang.
+                    // Pesan bernominal yang tidak diawali kata salam = transaksi.
+                    if ($hasMoneyAmount
+                        && ! preg_match('/^\s*(?:halo+|hai+|hello+|hi+|hey+|helo+|ass?alam\w*|ass?\b|salam|selamat|pagi|siang|sore|malam|permisi|punten|tes|test|p)\b/u', $textLower)
+                        && (int) \App\Support\AmountParser::extract($messageText) > 0) {
+                        Log::info('Intent sapa diabaikan: pesan bernominal', [
+                            'message_id' => $this->message->id,
+                            'message_preview' => mb_substr($messageText, 0, 100),
+                        ]);
+
+                        if ($hasTransactionKeyword || $hasDebtKeyword) {
+                            $this->transactionService->handleTransaction($messageText, null);
+                            if ($this->transactionService->lastAmbiguousResult !== null) {
+                                $this->handleAmbiguousTransaction($this->transactionService->lastAmbiguousResult, $contextService);
+                            }
+                        } else {
+                            $this->sendTransactionConfirmationPrompt($messageText, $contextService);
+                        }
+
+                        return;
+                    }
+
                     $this->greetingService->handleSpecialIntent('sapa');
                     return;
                 }
@@ -2902,8 +2925,8 @@ class ProcessIncomingMessage implements ShouldQueue
             $amount = \App\Support\AmountParser::parseAnswer($reply);
             if ($amount && preg_match('/^\s*(?:rp\.?\s*)?[\d.,]+\s*(?:rb|ribu|rebu|k|jt|juta)?\s*$/iu', $reply)) {
                 $choice = ['no' => 'amount', 'label' => '', 'action' => [
-                    'type' => 'transaction',
-                    'text' => $pending['extra']['amount_base'].' '.$amount,
+                    'type' => $pending['extra']['amount_action'] ?? 'transaction',
+                    'text' => trim($pending['extra']['amount_base'].' '.$amount),
                 ]];
             }
         }
@@ -2931,6 +2954,10 @@ class ProcessIncomingMessage implements ShouldQueue
                     ];
                 }
                 $this->transactionService->handleTransaction($action['text'], null, $options);
+                break;
+
+            case 'transaction_route':
+                $this->routeConfirmedTransaction((string) $action['text']);
                 break;
 
             case 'wallet_move':
@@ -2977,6 +3004,36 @@ class ProcessIncomingMessage implements ShouldQueue
         }
 
         return true;
+    }
+
+    /**
+     * Teks transaksi yang nominalnya baru saja dikonfirmasi user ("Bop Dian 3000000").
+     * Diperlakukan seperti pesan baru: kalimat ambigu tetap ditanya, pesan berkata
+     * transaksi langsung dicatat, dan pesan tanpa kata transaksi ditanya jenisnya
+     * (pengeluaran/pemasukan) — tidak ditebak sebagai pengeluaran.
+     */
+    protected function routeConfirmedTransaction(string $text): void
+    {
+        $textLower = mb_strtolower($text);
+        $signals = \App\Services\WhatsApp\MessageSignals::analyze($textLower);
+        $looksLikeTransaction = $signals->hasTransactionKeyword || $signals->hasDebtKeyword;
+
+        if ($this->askIfAmbiguous($text, $textLower, $looksLikeTransaction)) {
+            return;
+        }
+
+        $contextService = new \App\Services\ConversationContextService($this->message->tenant_id, $this->getAttributionSenderId());
+
+        if (! $looksLikeTransaction) {
+            $this->sendTransactionConfirmationPrompt($text, $contextService);
+
+            return;
+        }
+
+        $this->transactionService->handleTransaction($text, null);
+        if ($this->transactionService->lastAmbiguousResult !== null) {
+            $this->handleAmbiguousTransaction($this->transactionService->lastAmbiguousResult, $contextService);
+        }
     }
 
     protected function inferCategoryType(string $text, bool $isIncome): string
@@ -3067,6 +3124,33 @@ class ProcessIncomingMessage implements ShouldQueue
             || preg_match('/\b(?:harusnya|seharusnya|jadi|menjadi|bukan)\s+(?:rp\.?\s*)?\d/u', $textLower)
             || preg_match('/\?\s*$/u', $textLower)) {
             return false;
+        }
+
+        // 0) Pemisah ribuan salah tempat: "Bop Dian 3000.000" → maksudnya Rp 3.000.000?
+        //    Format angkanya sendiri sudah menandakan uang, jadi ditanya walau tanpa kata
+        //    transaksi. Dulu pesan ini lolos ke AI lalu dibalas sapaan / tidak dibalas.
+        if (($typo = \App\Support\AmountParser::misplacedThousands($messageText)) !== null) {
+            $rp = 'Rp '.number_format($typo['amount'], 0, ',', '.');
+            $shown = $typo['base'] !== '' ? "{$typo['base']} {$typo['raw']}" : $typo['raw'];
+            $example = $typo['amount'] >= 1_000_000 && $typo['amount'] % 100_000 === 0
+                ? rtrim(rtrim(number_format($typo['amount'] / 1_000_000, 1, ',', ''), '0'), ',').'jt'
+                : number_format($typo['amount'], 0, ',', '.');
+
+            $this->clarify('misplaced_thousands', "💬 *{$shown}* — maksudnya *{$rp}*?", [
+                '1' => ['label' => "Ya, {$rp}", 'action' => ['type' => 'transaction_route', 'text' => $typo['fixed']]],
+                '2' => ['label' => 'Bukan, batalkan', 'action' => ['type' => 'cancel']],
+            ], ['ya' => '1', 'iya' => '1', 'ok' => '1', 'oke' => '1', 'betul' => '1', 'benar' => '1', 'y' => '1',
+                'bukan' => '2', 'batal' => '2', 'tidak' => '2', 'salah' => '2'],
+                "_Balas *1* / *ya*, atau ketik nominal yang benar (mis. *{$example}*)._",
+                ['amount_base' => $typo['base'], 'amount_action' => 'transaction_route']);
+
+            Log::info('Tanya ulang nominal berpemisah salah tempat', [
+                'message_id' => $this->message->id,
+                'raw' => $typo['raw'],
+                'amount' => $typo['amount'],
+            ]);
+
+            return true;
         }
 
         // 1) Pindah uang antar dompet sendiri
