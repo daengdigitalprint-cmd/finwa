@@ -2591,6 +2591,13 @@ class ProcessIncomingMessage implements ShouldQueue
         $description = $this->transactionExtractor->extractDescriptionFromLine($messageText);
 
         if (!$amount || $amount <= 0) {
+            // Jangan hilang tanpa jejak: pesan berangka yang nominalnya tak terbaca
+            // tidak dibalas, jadi minimal tercatat di log untuk ditelusuri.
+            Log::info('Konfirmasi transaksi dilewati: nominal tidak terbaca', [
+                'message_id' => $this->message->id,
+                'message_preview' => mb_substr($messageText, 0, 100),
+            ]);
+
             return;
         }
 

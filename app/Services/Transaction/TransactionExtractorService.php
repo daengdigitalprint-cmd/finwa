@@ -67,6 +67,8 @@ class TransactionExtractorService
         // Remove amount patterns from end (without Rp prefix)
         // Only strip amounts that are clearly monetary (have suffix, or dotted thousands, or ≥3 digits)
         $description = preg_replace('/\s*\d+(?:[.,]\d+)?\s*(rb|ribu|k|jt|juta)\s*$/i', '', $line);
+        // Pemisah ribuan salah tempat ("Dana masuk SHB 1000.000") — buang utuh, jangan sisakan "1"
+        $description = preg_replace('/\s*(?<!\d)[1-9]\d{3,}(?:[.,]\d{3})+\s*$/', '', $description);
         $description = preg_replace('/\s*\d{1,3}(?:\.\d{3})+\s*$/i', '', $description);
         $description = preg_replace('/\s*\d{1,3}(?:\s+\d{3})+\s*$/i', '', $description);
         $description = preg_replace('/\s*\d{3,}\s*$/', '', $description);

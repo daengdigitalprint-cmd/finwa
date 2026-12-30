@@ -33,7 +33,25 @@ final class AmountParser
         // "makan 15000 05-11-2026" terbaca Rp 2.026.
         $text = (string) preg_replace('/(?<![\d.,\/-])(?:\d{1,2}[\/-]\d{1,2}[\/-](?:19|20)?\d{2}|20\d{2}-\d{1,2}-\d{1,2})(?![\d.,\/-])/', ' ', $text);
 
-        return BatchTransactionHelper::stripPhoneNumbers(self::wordsToDigits($text));
+        return BatchTransactionHelper::stripPhoneNumbers(self::wordsToDigits(self::fixMisplacedThousands($text)));
+    }
+
+    /**
+     * Pemisah ribuan salah tempat: "1000.000" → "1000000", "2500.000" → "2500000".
+     *
+     * Kelompok pertama 4+ digit tidak cocok pola "1–3 digit lalu .ddd", sehingga
+     * pembaca nominal hanya menangkap ekornya: "1000.000" terbaca "000.000" = Rp 0
+     * (pesan tidak dibalas) dan "2500.000" terbaca "500.000" (nominal salah).
+     * Titik/koma yang diikuti tepat 3 digit = pemisah ribuan, jadi digabung saja.
+     * "15000.00" / "15000,5" (desimal) tidak tersentuh.
+     */
+    public static function fixMisplacedThousands(string $text): string
+    {
+        return (string) preg_replace_callback(
+            '/(?<!\d)(?<!\d[.,])[1-9]\d{3,}(?:[.,]\d{3})+(?!\d)(?![.,]\d)/',
+            fn ($m) => str_replace(['.', ','], '', $m[0]),
+            $text
+        );
     }
 
     /** Nominal tunggal dari kalimat transaksi. */
