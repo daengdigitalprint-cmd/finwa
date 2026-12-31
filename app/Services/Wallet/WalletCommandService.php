@@ -1680,6 +1680,11 @@ class WalletCommandService
                 ->whereRaw('LOWER(account_name) = ?', [strtolower($walletName)])
                 ->first();
 
+            // "BCA1" dan "BCA 1" adalah dompet yang sama — jangan dibuat dua kali
+            $existingWallet ??= Balance::where('tenant_id', $this->message->tenant_id)
+                ->where('is_active', true)->get()
+                ->first(fn (Balance $w) => WalletResolver::compact((string) $w->account_name) === WalletResolver::compact($walletName));
+
             if ($existingWallet) {
                 // Wallet already exists - show error
                 $this->sendReply(
@@ -2010,7 +2015,10 @@ class WalletCommandService
         // First, try to match Indonesian format with dots as thousand separators (e.g., 5.165.856)
         $cleanText = preg_replace('/\s*(saldo\s*)?\d{1,3}(?:[\.,]\d{3})+\s*(rb|ribu|k|jt|juta)?\s*$/i', '', $cleanText);
         // Then match simple numbers with optional suffix (e.g., 100rb, 5jt, 50000)
-        $cleanText = preg_replace('/\s*(saldo\s*)?\d+(?:[.,]\d+)?\s*(rb|ribu|k|jt|juta)?\s*$/i', '', $cleanText);
+        // Nominal harus TERPISAH dari nama, dan angka 1–2 digit tanpa satuan adalah nomor
+        // dompet, bukan saldo awal. Dulu "tambah dompet Mandiri2" kehilangan "2"-nya dan
+        // menjadi dompet "Bank Mandiri"; "tambah dompet BCA 2" menjadi "Bank BCA".
+        $cleanText = preg_replace('/(?:^|\s+)(?:saldo\s*\d+(?:[.,]\d+)?\s*(?:rb|ribu|k|jt|juta)?|\d+(?:[.,]\d+)?\s*(?:rb|ribu|k|jt|juta)|\d{3,})\s*$/i', '', $cleanText);
 
         // CLEANUP: If name starts with type keyword, but name ISN'T JUST that keyword, remove the keyword
         // e.g. "dompet BCA" -> "BCA" but "rekening" -> "rekening"
@@ -2084,8 +2092,12 @@ class WalletCommandService
             return $nameMapping[$cleanTextLower];
         }
 
-        // Return as-is with proper capitalization
-        return ucwords($cleanText);
+        // Return as-is with proper capitalization; kode bank tetap huruf besar ("bca 2" → "BCA 2")
+        return (string) preg_replace_callback(
+            '/^(?:bca|bni|bri|bsi|btn|bjb|cimb|ocbc|ovo)(?=\d|\s|$)/iu',
+            fn ($m) => strtoupper($m[0]),
+            ucwords($cleanText)
+        );
     }
 
     /**

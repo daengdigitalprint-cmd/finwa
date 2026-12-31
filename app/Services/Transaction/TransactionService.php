@@ -1151,6 +1151,13 @@ class TransactionService
             // Hanya dicatat / belanja pakai paylater: sengaja tidak ditautkan ke dompet
             // mana pun (saldo tidak berubah)
         } elseif ($accountName) {
+            // Nomor dompet ikut dibawa: kandidat "bca" dari pesan "masuk 100rb ke bca 2"
+            // berarti dompet "bca 2" — dulu nomornya hilang dan tercatat di "BCA".
+            $content = $this->message->type === 'text' ? trim((string) ($this->message->content ?? '')) : '';
+            foreach ([(string) ($txData['description'] ?? ''), str_contains($content, "\n") ? '' : $content] as $source) {
+                $accountName = \App\Services\Wallet\WalletResolver::withIndex($accountName, $source);
+            }
+
             Log::info('Account name found in transaction', [
                 'tenant_id' => $this->message->tenant_id,
                 'account_name' => $accountName,

@@ -18,6 +18,31 @@ class BalanceService
             return null;
         }
 
+        // Nama persis seperti yang ditulis user, tanpa peduli spasi/huruf besar:
+        // "bca 1" = dompet "BCA1", "mandiri2" = dompet "Mandiri 2". Harus SEBELUM
+        // normalisasi nama bank di bawah — normalisasi itu mengubah "Mandiri2" menjadi
+        // "Bank Mandiri" lalu mengambil dompet pertama yang mengandung "mandiri",
+        // sehingga "ke Mandiri2" selalu tercatat di "Mandiri1".
+        $wallets = Balance::where('tenant_id', $tenantId)->where('is_active', true)->orderBy('id')->get();
+        $want = \App\Services\Wallet\WalletResolver::compact($accountName);
+        if ($want !== '') {
+            $same = $wallets->first(fn (Balance $w) => \App\Services\Wallet\WalletResolver::compact((string) $w->account_name) === $want);
+            if ($same) {
+                return $same;
+            }
+        }
+
+        // Dompet bernomor yang belum ada ("bca 2" saat hanya ada "BCA" dan "BCA 1"):
+        // jangan dialihkan ke dompet bernomor lain. Tanpa izin membuat → tidak ketemu
+        // (pemanggil memperingatkan user); dengan izin → dibuat dengan nama aslinya.
+        if (\App\Services\Wallet\WalletResolver::isNumberedSiblingMiss($accountName, $wallets)) {
+            if (! $accountType) {
+                return null;
+            }
+
+            return $this->createBalance($tenantId, $this->displayName($accountName), $accountName, $accountType);
+        }
+
         // Normalize account name (remove "saldo" prefix if present, normalize bank names)
         $normalizedName = $this->normalizeAccountName($accountName);
 
@@ -71,37 +96,55 @@ class BalanceService
 
         // If still not found and accountType provided, create new balance with 0 balance
         if ($accountType) {
-            try {
-                $balance = Balance::create([
-                    'tenant_id' => $tenantId,
-                    'account_name' => $normalizedName, // Use normalized name
-                    'account_type' => $accountType,
-                    'currency' => 'IDR',
-                    'balance' => 0,
-                    'balance_date' => now(),
-                    'is_active' => true,
-                ]);
-
-                Log::info('Auto-created balance account', [
-                    'tenant_id' => $tenantId,
-                    'account_name' => $normalizedName,
-                    'original_account_name' => $accountName,
-                    'account_type' => $accountType,
-                ]);
-
-                return $balance;
-            } catch (\Exception $e) {
-                Log::error('Failed to create balance account', [
-                    'tenant_id' => $tenantId,
-                    'account_name' => $normalizedName,
-                    'error' => $e->getMessage(),
-                ]);
-
-                return null;
-            }
+            return $this->createBalance($tenantId, $normalizedName, $accountName, $accountType);
         }
 
         return null;
+    }
+
+    private function createBalance(int $tenantId, string $name, string $originalName, string $accountType): ?Balance
+    {
+        try {
+            $balance = Balance::create([
+                'tenant_id' => $tenantId,
+                'account_name' => $name,
+                'account_type' => $accountType,
+                'currency' => 'IDR',
+                'balance' => 0,
+                'balance_date' => now(),
+                'is_active' => true,
+            ]);
+
+            Log::info('Auto-created balance account', [
+                'tenant_id' => $tenantId,
+                'account_name' => $name,
+                'original_account_name' => $originalName,
+                'account_type' => $accountType,
+            ]);
+
+            return $balance;
+        } catch (\Exception $e) {
+            Log::error('Failed to create balance account', [
+                'tenant_id' => $tenantId,
+                'account_name' => $name,
+                'error' => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+    }
+
+    /** Nama tampilan dompet baru dari tulisan user: "mandiri2" → "Mandiri2", "bca 2" → "BCA 2". */
+    private function displayName(string $accountName): string
+    {
+        $raw = trim((string) preg_replace('/\s+/u', ' ', $accountName));
+        $name = $raw === mb_strtolower($raw) ? ucwords($raw) : $raw;
+
+        return (string) preg_replace_callback(
+            '/^(?:bca|bni|bri|bsi|btn|bjb|cimb|ocbc|ovo)(?=\d|\s|$)/iu',
+            fn ($m) => mb_strtoupper($m[0]),
+            $name
+        );
     }
 
     /**

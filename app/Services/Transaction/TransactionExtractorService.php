@@ -115,6 +115,15 @@ class TransactionExtractorService
      */
     public function extractAccountNameFromMessage(string $messageText): ?string
     {
+        $name = $this->extractAccountNameCandidate($messageText);
+
+        // Pola di bawah membuang angka sesudah nama ("ke bca 2" → "bca"), padahal itu
+        // nomor dompetnya. Kembalikan nomornya supaya tidak tercatat di dompet "BCA".
+        return $name === null ? null : \App\Services\Wallet\WalletResolver::withIndex($name, $messageText);
+    }
+
+    private function extractAccountNameCandidate(string $messageText): ?string
+    {
         if (empty($messageText)) {
             return null;
         }
